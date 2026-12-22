@@ -32,7 +32,7 @@ export class World {
       const p = pointAt(idx, lateral);
       return {
         i, name: r.name, body: r.body, trim: r.trim, helmet: r.helmet, skill: r.skill,
-        isPlayer: i === 0, x: p.x, y: p.y, angle: p.angle, vx: 0, vy: 0, steerVis: 0,
+        isPlayer: i === 0, slot, x: p.x, y: p.y, angle: p.angle, vx: 0, vy: 0, steerVis: 0,
         idx: ((idx % N) + N) % N, lateral, progress: idx, lap: 1, place: slot + 1,
         item: null, boostT: 0, shieldT: 0, spinT: 0, driftCharge: 0, drifting: false,
         finished: false, finishTime: 0, lapStart: 0, bestLap: Infinity, lastLap: 0,
@@ -51,7 +51,7 @@ export class World {
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
       if (a.finished) return -1;
       if (b.finished) return 1;
-      return b.progress - a.progress;
+      return b.progress - a.progress || a.slot - b.slot;
     });
     sorted.forEach((k, i) => { k.place = i + 1; });
     this.standings = sorted;
@@ -63,7 +63,7 @@ export class World {
     if (kart.place <= 2) kart.item = r < 0.45 ? 'honey' : r < 0.8 ? 'bubble' : 'pepper';
     else if (kart.place <= 5) kart.item = r < 0.4 ? 'pepper' : r < 0.65 ? 'bubble' : r < 0.85 ? 'honey' : 'rocket';
     else kart.item = r < 0.45 ? 'pepper' : r < 0.8 ? 'rocket' : 'bubble';
-    kart.itemCooldown = 1.2 + this.rnd() * 2.4;
+    kart.itemCooldown = 2.4 + this.rnd() * 3.2;
     if (kart.isPlayer) this.emit('pickup', kart);
   }
 
@@ -101,32 +101,58 @@ export class World {
   /** AI (and screenshot autopilot) driving inputs for one kart. */
   aiInput(kart, dt) {
     const speed = Math.hypot(kart.vx, kart.vy);
-    const look = 14 + speed * 0.055;
+    // Short look-ahead keeps karts on the asphalt through tight bends; a
+    // longer one cut corners onto the grass and caused pile-ups.
+    const look = 6 + speed * 0.016;
     kart.aiWobble += dt * 0.35;
     // Racing line: lean to the inside of the coming bend, plus personal offset.
-    const bend = at(kart.idx + look + 16).curve;
-    let lateral = kart.aiOffset + Math.sin(kart.aiWobble) * 22 - Math.sign(bend) * Math.min(58, Math.abs(bend) * 130);
-    // Avoid honey slicks and slower karts directly ahead.
+    const bend = at(kart.idx + look + 10).curve;
+    let lateral = kart.aiOffset * 0.45 + Math.sin(kart.aiWobble) * 10 - Math.sign(bend) * Math.min(38, Math.abs(bend) * 72);
+    if (kart.offTrack) lateral = 0; // head straight back to the centre line
+    // Avoid honey slicks and slower karts directly ahead: swing wide, lift off.
+    let blocked = false;
     for (const s of this.slicks) {
       const d = Math.hypot(s.x - kart.x, s.y - kart.y);
       if (d < 190) lateral += (kart.lateral >= 0 ? 70 : -70);
     }
-    lateral = Math.max(-82, Math.min(82, lateral));
-    const target = pointAt(kart.idx + look, lateral);
+    for (const other of this.karts) {
+      if (other === kart) continue;
+      const ahead = other.progress - kart.progress;
+      if (ahead > 0 && ahead < 7 && Math.abs(other.lateral - kart.lateral) < 52) {
+        lateral += kart.lateral >= other.lateral ? 62 : -62;
+        blocked = Math.hypot(other.vx, other.vy) < speed - 60;
+      }
+    }
+    lateral = Math.max(-74, Math.min(74, lateral));
+    // Smooth the chosen line so drivers do not weave across the whole track.
+    kart.aiLateral = kart.aiLateral === undefined ? lateral
+      : kart.aiLateral + (lateral - kart.aiLateral) * Math.min(1, dt * 1.6);
+    const target = pointAt(kart.idx + look, kart.offTrack ? 0 : kart.aiLateral);
     const want = Math.atan2(target.y - kart.y, target.x - kart.x);
     const diff = angDiff(want, kart.angle);
-    const steer = Math.max(-1, Math.min(1, diff * 2.4));
-    // Brake for sharp bends ahead, scaled by driver skill and rubber-banding.
-    const sharp = Math.abs(at(kart.idx + 26).curve) + Math.abs(at(kart.idx + 44).curve);
-    let top = MAX_SPEED * kart.skill * (sharp > 0.85 ? 0.62 : sharp > 0.55 ? 0.78 : 1);
+    const steer = Math.max(-1, Math.min(1, diff * 3.1));
+    // Brake early for sharp bends ahead, scaled by skill and rubber-banding.
+    const sharp = Math.max(Math.abs(at(kart.idx + 14).curve), Math.abs(at(kart.idx + 26).curve), Math.abs(at(kart.idx + 40).curve));
+    let top = MAX_SPEED * kart.skill * (sharp > 1.0 ? 0.64 : sharp > 0.8 ? 0.76 : sharp > 0.6 ? 0.87 : sharp > 0.45 ? 0.95 : 1);
+    if (kart.offTrack) top = Math.min(top, 300);
     if (!kart.isPlayer) {
       const gap = this.player.progress - kart.progress;
-      top *= gap > 160 ? 1.045 : gap < -220 ? 0.965 : 1; // gentle catch-up, never teleporting
+      top *= gap > 130 ? 1.055 : gap < -190 ? 0.96 : 1; // gentle catch-up, never teleporting
+    }
+    if (blocked) top = Math.min(top, speed * 0.92);
+    // Facing the fence after a spin: reverse out briefly instead of grinding.
+    kart.recoverT = Math.max(0, (kart.recoverT || 0) - dt);
+    if (speed < 40 && Math.abs(diff) > 1.25 && kart.offTrack && this.phase === 'racing') {
+      if (!kart.reversing) { kart.reversing = true; kart.recoverT = 0.85; }
+    }
+    if (kart.reversing) {
+      if (kart.recoverT <= 0 || Math.abs(diff) < 0.7) kart.reversing = false;
+      else return { steer: -Math.sign(diff), throttle: 0, brake: 1, drift: false, useItem: false };
     }
     const throttle = speed < top ? 1 : 0;
-    const brake = speed > top + 90 && Math.abs(diff) > 0.35 ? 1 : 0;
-    const drift = Math.abs(diff) > 0.62 && speed > 330;
-    if (kart.item && !kart.isPlayer) {
+    const brake = speed > top + 55 ? 1 : 0;
+    const drift = Math.abs(diff) > 0.78 && speed > 360 && !kart.offTrack;
+    if (kart.item) { // AI drivers — and the screenshot autopilot in the player kart
       kart.itemCooldown -= dt;
       if (kart.itemCooldown <= 0 && kart.spinT <= 0) this.useItem(kart);
     }
@@ -144,7 +170,8 @@ export class World {
       kart.angle += dt * 11 * (kart.spinT > 0.55 ? 1 : 0.4);
       fSpeed *= Math.exp(-2.6 * dt); latSpeed *= Math.exp(-2.6 * dt);
     } else if (this.phase === 'racing' || kart.finished) {
-      const speedFactor = Math.min(1, Math.abs(fSpeed) / 190) * (fSpeed < 0 ? -1 : 1);
+      // Arcade steering: some lock even at a crawl, so a spun kart can recover.
+      const speedFactor = (0.42 + 0.58 * Math.min(1, Math.abs(fSpeed) / 210)) * (fSpeed < -8 ? -1 : 1);
       const wasDrifting = kart.drifting;
       kart.drifting = !!input.drift && Math.abs(input.steer) > 0.25 && fSpeed > 260;
       if (kart.drifting) {
@@ -190,6 +217,17 @@ export class World {
       kart.x -= p.nx * push; kart.y -= p.ny * push;
       kart.vx *= 0.72; kart.vy *= 0.72;
     }
+    // A kart wedged stationary for 4 seconds is reset to the centre line.
+    if (this.phase === 'racing' && !kart.finished && Math.abs(fSpeed) < 22 && kart.spinT <= 0) {
+      kart.stuckT = (kart.stuckT || 0) + dt;
+      if (kart.stuckT > 4) {
+        const p = pointAt(kart.idx, 0);
+        kart.x = p.x; kart.y = p.y; kart.angle = p.angle; kart.vx = 0; kart.vy = 0;
+        kart.stuckT = 0; kart.reversing = false;
+        this.burst(kart.x, kart.y, 'sparkle', 18);
+        if (kart.isPlayer) this.say('↩ Reset to the track!', 1.4);
+      }
+    } else kart.stuckT = 0;
     const newLap = Math.min(LAPS, Math.max(1, Math.floor(kart.progress / N) + 1));
     if (newLap > kart.lap && !kart.finished) {
       kart.lastLap = this.time - kart.lapStart; kart.lapStart = this.time;
@@ -275,7 +313,7 @@ export class World {
     for (const box of this.boxes) {
       if (!box.active) { box.respawn -= dt; if (box.respawn <= 0) box.active = true; continue; }
       for (const kart of this.karts) {
-        if (!kart.item && Math.hypot(kart.x - box.x, kart.y - box.y) < 46) {
+        if (this.phase === 'racing' && !kart.item && Math.hypot(kart.x - box.x, kart.y - box.y) < 46) {
           box.active = false; box.respawn = 6;
           this.giveItem(kart);
           this.burst(box.x, box.y, 'sparkle', 14);

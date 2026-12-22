@@ -81,6 +81,6 @@ export const DECOR = (() => {
   return items;
 })();
 export const ITEM_BOX_SPOTS = [];
-for (const frac of [0.045, 0.21, 0.38, 0.55, 0.72, 0.89]) {
+for (const frac of [0.055, 0.21, 0.38, 0.55, 0.72, 0.855]) {
   for (const lateral of [-62, 0, 62]) ITEM_BOX_SPOTS.push({ index: Math.floor(frac * N), lateral });
 }

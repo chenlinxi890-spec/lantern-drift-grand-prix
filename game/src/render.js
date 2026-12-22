@@ -26,12 +26,13 @@ export class Renderer {
     const { ctx } = this;
     this.t += 1 / 60;
     const p = world.player;
-    const targetZoom = mode === 'grid' ? Math.min(this.w / 1500, this.h / 980)
+    const targetZoom = mode === 'grid' ? Math.min(this.w / 1920, this.h / 1220)
       : Math.max(0.62, Math.min(1.02, Math.min(this.w / 1380, this.h / 900)));
     this.zoom += (targetZoom - this.zoom) * 0.06;
     let tx = p.x + p.vx * 0.32, ty = p.y + p.vy * 0.32;
-    if (mode === 'grid') { const c = pointAt(6, 0); tx = c.x; ty = c.y + 60; }
-    if (mode === 'title') { const c = pointAt(4, 0); tx = c.x; ty = c.y + 90; }
+    // Grid/title framing centres the whole starting grid, not just the line.
+    if (mode === 'grid') { const c = pointAt(-16, 0); tx = c.x + 10; ty = c.y + 95; }
+    if (mode === 'title') { const c = pointAt(-14, 0); tx = c.x + 110; ty = c.y + 70; }
     if (!this.camInit) { this.camX = tx; this.camY = ty; this.zoom = targetZoom; this.camInit = true; }
     this.camX += (tx - this.camX) * 0.14; this.camY += (ty - this.camY) * 0.14;
     const shakeX = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
@@ -373,7 +374,8 @@ export class Renderer {
     ctx.fillText(`⏱ ${fmtTime(world.time)}`, this.w / 2, 52);
     ctx.font = '700 14px Trebuchet MS, sans-serif'; ctx.fillStyle = '#ffd98a';
     ctx.fillText(`best lap ${fmtTime(p.bestLap)}${p.lastLap ? ` · last ${fmtTime(p.lastLap)}` : ''}`, this.w / 2, 72);
-    // Standings (left, under position).
+    // Standings (left, under position; hidden once the results panel is up).
+    if (world.phase !== 'finished' && mode !== 'grid') {
     plate(18, 132, 196, 34 + world.standings.length * 25);
     ctx.textAlign = 'left'; ctx.font = '800 14px Trebuchet MS, sans-serif'; ctx.fillStyle = '#ffd98a';
     ctx.fillText('STANDINGS', 34, 156);
@@ -388,53 +390,55 @@ export class Renderer {
       ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,247,230,0.75)'; ctx.font = '700 13px Trebuchet MS, sans-serif';
       ctx.fillText(gap, 202, y); ctx.textAlign = 'left';
     });
+    }
     // Speed + drift meter (bottom-right, above the item button).
     const kmh = Math.round(Math.abs(p.speed) * 0.36);
     plate(this.w - 238, this.h - 96, 220, 78);
     ctx.textAlign = 'right'; ctx.fillStyle = p.boostT > 0 ? '#ffd23e' : '#fff7e6';
-    ctx.font = '900 40px Trebuchet MS, sans-serif';
-    ctx.fillText(`${kmh}`, this.w - 92, this.h - 44);
+    ctx.font = '900 38px Trebuchet MS, sans-serif';
+    ctx.fillText(`${kmh}`, this.w - 92, this.h - 27);
     ctx.font = '800 15px Trebuchet MS, sans-serif'; ctx.fillStyle = '#ffd98a';
-    ctx.fillText('km/h', this.w - 36, this.h - 44);
+    ctx.fillText('km/h', this.w - 36, this.h - 27);
     ctx.textAlign = 'left'; ctx.font = '700 12px Trebuchet MS, sans-serif'; ctx.fillStyle = '#ffe9c4';
-    ctx.fillText(p.drifting ? 'DRIFT CHARGING…' : p.boostT > 0 ? 'BOOSTING!' : 'SHIFT = drift', this.w - 222, this.h - 66);
-    ctx.fillStyle = 'rgba(255,255,255,0.18)'; rr(ctx, this.w - 222, this.h - 58, 190, 10, 5); ctx.fill();
+    ctx.fillText(p.drifting ? 'DRIFT CHARGING…' : p.boostT > 0 ? 'BOOSTING!' : 'SHIFT = drift', this.w - 222, this.h - 74);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; rr(ctx, this.w - 222, this.h - 66, 148, 10, 5); ctx.fill();
     const charge = p.drifting ? Math.min(1, p.driftCharge / 1.35) : Math.min(1, Math.abs(p.speed) / MAX_SPEED);
     ctx.fillStyle = p.driftCharge > 1.35 ? '#ff5d8f' : '#ffc456';
-    if (charge > 0.02) { rr(ctx, this.w - 222, this.h - 58, 190 * charge, 10, 5); ctx.fill(); }
+    if (charge > 0.02) { rr(ctx, this.w - 222, this.h - 66, 148 * charge, 10, 5); ctx.fill(); }
     // Item slot label (the button itself is DOM, bottom-right above speed).
     ctx.textAlign = 'center';
     if (p.item) {
       ctx.font = '800 14px Trebuchet MS, sans-serif'; ctx.fillStyle = '#fff7e6';
-      ctx.fillText(ITEMS[p.item].label, this.w - 65, this.h - 196);
+      ctx.textAlign = 'right'; ctx.fillText(ITEMS[p.item].label, this.w - 22, this.h - 196);
       ctx.font = '700 12px Trebuchet MS, sans-serif'; ctx.fillStyle = '#ffd98a';
-      ctx.fillText('SPACE to use', this.w - 65, this.h - 180);
+      ctx.fillText('SPACE to use', this.w - 22, this.h - 180);
     } else {
       ctx.font = '700 12.5px Trebuchet MS, sans-serif'; ctx.fillStyle = 'rgba(255,247,230,0.85)';
-      ctx.fillText('grab a ★ crate', this.w - 65, this.h - 188);
+      ctx.textAlign = 'right'; ctx.fillText('grab a ★ crate', this.w - 22, this.h - 188);
     }
-    this.drawMinimap(world);
+    if (mode !== 'grid') this.drawMinimap(world);
     // Centre messages: countdown, GO, final lap, finish.
     ctx.textAlign = 'center';
     if (world.phase === 'countdown') {
       const n = Math.ceil(world.countdown);
-      ctx.font = '900 120px Trebuchet MS, sans-serif';
-      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillText(String(n), this.w / 2 + 5, this.h * 0.42 + 6);
-      ctx.fillStyle = '#ffd23e'; ctx.fillText(String(n), this.w / 2, this.h * 0.42);
-      ctx.font = '900 30px Trebuchet MS, sans-serif'; ctx.fillStyle = '#fff7e6';
-      ctx.fillText('🏮 Lantern Drift Grand Prix 🏮', this.w / 2, this.h * 0.42 - 118);
+      const cx = this.w / 2 + 395; // clear of the grid, over the track ahead
+      ctx.font = '900 34px Trebuchet MS, sans-serif'; ctx.fillStyle = '#fff7e6';
+      ctx.fillText('🏮 Lantern Drift Grand Prix 🏮', this.w / 2, 122);
       ctx.font = '700 19px Trebuchet MS, sans-serif'; ctx.fillStyle = '#ffe9c4';
-      ctx.fillText(`3 laps · 8 karts on the grid · finish first!`, this.w / 2, this.h * 0.42 - 84);
+      ctx.fillText('3 laps · 8 karts on the grid · finish first!', this.w / 2, 150);
+      ctx.font = '900 128px Trebuchet MS, sans-serif';
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillText(String(n), cx + 5, this.h * 0.44 + 6);
+      ctx.fillStyle = '#ffd23e'; ctx.fillText(String(n), cx, this.h * 0.44);
       // Start lights.
       for (let i = 0; i < 3; i++) {
         ctx.fillStyle = n <= 3 - i ? '#e8452c' : 'rgba(255,255,255,0.25)';
-        ctx.beginPath(); ctx.arc(this.w / 2 - 52 + i * 52, this.h * 0.42 + 52, 20, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx - 52 + i * 52, this.h * 0.44 + 56, 20, 0, TAU); ctx.fill();
         ctx.strokeStyle = '#15181f'; ctx.lineWidth = 4; ctx.stroke();
       }
-    } else if (world.messageT > 0 && world.message) {
-      ctx.font = '900 46px Trebuchet MS, sans-serif';
-      ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillText(world.message, this.w / 2 + 3, this.h * 0.30 + 4);
-      ctx.fillStyle = '#ffd23e'; ctx.fillText(world.message, this.w / 2, this.h * 0.30);
+    } else if (world.messageT > 0 && world.message && world.phase !== 'finished') {
+      ctx.font = '900 42px Trebuchet MS, sans-serif';
+      ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillText(world.message, this.w / 2 + 3, this.h * 0.23 + 4);
+      ctx.fillStyle = '#ffd23e'; ctx.fillText(world.message, this.w / 2, this.h * 0.23);
     }
     if (p.offTrack && world.phase === 'racing' && !p.finished) {
       ctx.font = '800 19px Trebuchet MS, sans-serif'; ctx.fillStyle = '#ffb3a0';
@@ -469,13 +473,14 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(sx(k.x), sy(k.y), k.isPlayer ? 7 : 5, 0, TAU); ctx.fill();
       ctx.strokeStyle = k.isPlayer ? '#ffd23e' : 'rgba(0,0,0,0.5)'; ctx.lineWidth = 2.4; ctx.stroke();
     }
+    ctx.fillStyle = 'rgba(16,14,36,0.85)'; rr(ctx, mx + 8, my + mh - 28, 202, 20, 8); ctx.fill();
     ctx.fillStyle = '#ffd98a'; ctx.font = '800 12px Trebuchet MS, sans-serif'; ctx.textAlign = 'left';
-    ctx.fillText('SUNSET LANTERN CIRCUIT', mx + 12, my + 20);
+    ctx.fillText('SUNSET LANTERN CIRCUIT', mx + 16, my + mh - 14);
   }
   drawResults(world) {
     const { ctx } = this, p = world.player;
-    const w = 520, h = 118 + world.standings.length * 34;
-    const x = this.w / 2 - w / 2, y = this.h / 2 - h / 2 + 30;
+    const w = 520, h = 152 + world.standings.length * 34;
+    const x = this.w / 2 - w / 2, y = this.h / 2 - h / 2 + 24;
     ctx.fillStyle = 'rgba(24,16,48,0.93)'; rr(ctx, x, y, w, h, 22); ctx.fill();
     ctx.strokeStyle = '#ffc456'; ctx.lineWidth = 3; rr(ctx, x, y, w, h, 22); ctx.stroke();
     ctx.textAlign = 'center';
